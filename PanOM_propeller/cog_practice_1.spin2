@@ -1,0 +1,74 @@
+'Cog Practice #1
+CON
+    _clkfreq = 200_000_000
+    LED_PIN = 10
+    BUTTON_PIN = 11
+
+VAR
+    long button_count ' Shared variable to store the button count
+    long lock_id' Shared lock for protecting the button_count variable
+    long cnt
+PUB main()
+    cnt:=10
+    lock_id:=0
+    ' Start the cog for the button task
+    coginit(0, @button_task, 0)
+
+
+    ' Start the cog for the LED task
+    coginit(1, @led_task, 0)
+
+    ' The main cog (Cog 0) is now free to do other things
+    ' For this example, it will simply wait forever
+    repeat
+        waitms(clkfreq + cnt)
+
+PUB button_task()
+    ' This method runs on a separate cog (e.g., Cog 1)
+
+    ' Set up the smart pin for input and enable the interrupt
+    dirb[BUTTON_PIN] := 0 ' Set pin as input
+
+    ' Setup the smart pin to generate an interrupt on a falling edge (button press)
+    smart_pin_interrupt(BUTTON_PIN, @interrupt_handler)
+
+    ' The cog will now wait for interrupts
+    repeat forever
+
+PRI interrupt_handler() : cnt
+    ' This method is the interrupt service routine (ISR)
+    ' It runs automatically when the button is pressed
+
+    ' Use a lock to ensure that only one cog can modify the shared variable at a time
+    lock(lock_id)
+
+    button_count := button_count + 1 ' Increment the shared counter
+
+    unlock(lock_id)
+
+
+    ' Clear the interrupt flag
+    smart_pin_interrupt_clear(BUTTON_PIN)
+
+PUB led_task()
+    ' This method runs on a separate cog (e.g., Cog 2)
+
+    ' Set up the smart pin for output
+    dirb[LED_PIN] := 1 ' Set pin as output
+
+    repeat forever
+        ' Check the shared variable to get the current button count
+
+        lock(lock_id)
+        count_copy := button_count
+        unlock(lock_id)
+
+        if count_copy > 0
+            ' Blink the LED
+            outb[LED_PIN] := 1 ' Turn LED on
+            waitcnt(_clkfreq / (count_copy * 2) + cnt) ' Wait for a duration based on the count
+            outb[LED_PIN] := 0 ' Turn LED off
+            waitcnt(_clkfreq / (count_copy * 2) + cnt) ' Wait for a duration
+        else
+            ' Keep the LED off if the count is zero
+            outb[LED_PIN] := 0

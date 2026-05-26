@@ -1,0 +1,16 @@
+{
+    "Gain": "16",
+    "TriggerMode": "On",
+    "TriggerSource": "Line1",
+    "TriggerSelector": "FrameStart",
+    "UserSetSelector": "Custom",
+    "PixelFormat": "Mono12",
+    "Width": "500",
+    "Height": "400",
+    "OffsetX": "112",
+    "OffsetY": "72",
+    "ExposureMode": "TriggerWidth",
+    "MaxNumBuffer": "8000",
+    "AcquisitionMode": "Continuous",
+    "MaxTransferSize": "4000000"
+}

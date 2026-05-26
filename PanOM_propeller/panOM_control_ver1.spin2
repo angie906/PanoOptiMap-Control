@@ -1,0 +1,272 @@
+{Object_Title_and_Purpose}
+'' Panoramic Optical Mapping System Control Entire Module
+'' Created : 13.06.2025
+''
+
+{Personal Note}
+'' byte : 8 bits
+
+CON
+  _clkfreq = 160_000_000                                                  'Standard clock frequency = 160 MHz
+  led_enable1=60
+  led_enable2=61
+  led_enable3=62
+  led_enable4=63
+
+  pin3=32
+  pin4=33
+  pin5=34
+  pin6=35
+  pin7=36
+  pin8=37
+  pin9=38
+
+  cam_trig1= 68
+  cam_trig2= 69
+  cam_trig3= 70
+  cam_trig4= 71
+  cam_trig5= 72
+  cam_trig6= 73
+  cam_trig7= 74
+  cam_trig8= 75
+
+  stim_trig= 77
+
+  moduleRXF= 20
+  moduleRD= 21
+  moduleTXE = 22
+  moduleWR = 23
+
+
+VAR
+  long ProtocolDelay, ProtocolFreq, ProtocolBeats,IfContinuous, S2, S1S2
+  long APDDelay, APDBeats, MinFreq, MaxFreq, Steps
+  long Flag, Delay, Freq, Beats, Start, Stop
+  byte InputData[15]
+  byte RGBValues
+  long NumCam, CamFreq, Exposure, NumFrame, Duration
+  long data
+  long Interrupt
+  long PulseCount
+PUB main()
+''' Variables Initialization
+  NumCam := 8
+  Duration:=1/CamFreq
+  flag:=0
+
+
+''' Pin Initialization
+  pinhigh(17) 'pin for readUSB
+
+  'LEDEnable
+  pinlow(led_enable1)
+  pinlow(led_enable2)
+  pinlow(led_enable3)
+  pinlow(led_enable4)
+
+ 'USBSwitcher
+  pinlow(pin3)
+  pinlow(pin4)
+  pinlow(pin5)
+  pinlow(pin8)
+  pinlow(pin9)
+
+  'CAM
+  pinlow(cam_trig1)
+  pinlow(cam_trig2)
+  pinlow(cam_trig3)
+  pinlow(cam_trig4)
+  pinlow(cam_trig5)
+  pinlow(cam_trig6)
+  pinlow(cam_trig7)
+  pinlow(cam_trig8)
+
+  'Stimulator Trigger
+  pinlow(stim_trig)
+
+
+  'S to P Module -> Adjust later
+  pinhigh(moduleRXF)
+  pinhigh(moduleRD)
+  pinlow(moduleTXE)
+  pinhigh(moduleWR)
+
+  'S to P Module Initialization
+  pinclear(7..0)
+
+  'Duration Specification
+  clk_time= _clkfreq/1000 ' clocks per millisec
+
+
+  repeat
+    if pinread(moduleRXF)==0
+      data:=readmultiUSB()
+      debug(udec(data))
+
+    if data==1
+        SwitchDMD(1)
+    elseif data==2
+        SwitchDMD(2)
+    elseif data==3
+        SwitchDMD(3)
+    elseif data==4
+        SwitchDMD(4)
+    elseif data==5    ' START Button
+        startDMD()
+    elseif data==6    ' STOP Button
+        cancelDMD()
+    elseif data==7
+      Protocol()  ' Run - Protocol
+    elseif data==8
+      APDRestitution() 'Run - APDRestitution
+    elseif data==100  ' Start - Experiment
+      experiment()
+
+PUB experiment()
+  repeat i from 0 to 15
+     if pinread(moduleRXF)==0
+        InputData[i]:=readmultiUSB()
+
+  ProtocolDelay=InputData[0]
+  ProtocolFreq=InputData[1]
+  ProtocolDuration=InputData[2]
+  ProtocolBeats=InputData[3]
+  IfContinuous=InputData[4]
+  S2=InputData[5]
+  S1S2=InputDta[6]
+  APDDelay=InputData[7]
+  APDBeats=InputData[8]
+  MaxFreq=InputData[9]
+  MinFreq=InputData[10]
+  Steps=InputData[11]
+  NumCam=InputData[12]
+  CamFreq=InputData[13]
+  Exposure=InputData[14]
+  NumFrame=InputData[15]
+
+
+
+PRI CamShoot(StimType) : None
+    repeat NumFrame 'Cam Shoot      ' TTL? How to make it more synchronized?
+      pinhigh(cam_trig1)
+      pinhigh(cam_trig2)
+      pinhigh(cam_trig3)
+      pinhigh(cam_trig4)
+      pinhigh(cam_trig5)
+      pinhigh(cam_trig6)
+      pinhigh(cam_trig7)
+      pinhigh(cam_trig8)
+      waitus(Exposure)
+      pinlow(cam_trig1)
+      pinlow(cam_trig2)
+      pinlow(cam_trig3)
+      pinlow(cam_trig4)
+      pinlow(cam_trig5)
+      pinlow(cam_trig6)
+      pinlow(cam_trig7)
+      pinlow(cam_trig8)
+      waitus(Duration-Exposure)
+PRI Protocol()
+  repeat i from 0 to 6
+     if pinread(moduleRXF)==0
+        InputData[i]:=readmultiUSB()
+
+  ProtocolDelay=InputData[0]
+  ProtocolFreq=InputData[1]
+  ProtocolDuration=InputData[2]
+  ProtocolBeats=InputData[3]
+  IfContinuous=InputData[4]
+  S2=InputData[5]
+  S1S2=InputDta[6]
+
+  waitms(ProtocolDelay)
+  start_time:=CNT
+  end_time:=start_time+ProtocolDuration*clk_time
+
+
+  repeat
+
+  repeat until flag==1
+    if pinread(moduleRXF)==0
+        Stop:=readmultiUSB()
+    if Stop==1
+      pinlow(stim_trig)
+      flag==1
+PRI APDRestitution()
+   repeat i from 0 to 4
+     if pinread(moduleRXF)==0
+        InputData[i]:=readmultiUSB()
+
+  APDDelay=InputData[0]
+  APDBeats=InputData[1]
+  MaxFreq=InputData[2]
+  MinFreq=InputData[3]
+  Steps=InputData[4]
+
+  repeat until flag==1
+    if pinread(moduleRXF)==0
+        Stop:=readmultiUSB()
+    if Stop==1
+      pinlow(stim_trig)
+      floa==1
+PRI SwitchDMD(j) : None
+  pinlow(pin7)   ' pin7 is always low
+  if j==1
+    pinlow(pin3)
+    pinlow(pin4)
+    pinlow(pin5)
+    pinhigh(pin8)
+    pinhigh(pin9)
+  elseif j==2
+    pinhigh(pin3)
+    pinhigh(pin4)
+    pinhigh(pin5)
+    pinlow(pin8)
+    pinlow(pin9)
+  elseif j==3
+    pinhigh(pin3)
+    pinlow(pin4)
+    pinhigh(pin5)
+    pinlow(pin8)
+    pinlow(pin9)
+  elseif j==4
+    pinlow(pin3)
+    pinlow(pin4)
+    pinlow(pin5)
+    pinlow(pin8)
+    pinhigh(pin9)
+
+PRI startDMD() : None
+  pinhigh(led_enable1)
+  pinhigh(led_enable2)
+  pinhigh(led_enable3)
+  pinhigh(led_enable4)
+PRI cancelDMD() : None
+  pinlow(led_enable1)
+  pinlow(led_enable2)
+  pinlow(led_enable3)
+  pinlow(led_enable4)
+PRI cancelCAM() : None
+  pinlow(cam_trig1)    ' change it to pinlow(68..75)?
+  pinlow(cam_trig2)
+  pinlow(cam_trig3)
+  pinlow(cam_trig4)
+  pinlow(cam_trig5)
+  pinlow(cam_trig6)
+  pinlow(cam_trig7)
+  pinlow(cam_trig8)
+
+PRI readUSB() : datout
+    repeat until (pinread(moduleRXF) == 0)
+    pinlow(moduleRD)
+    datout := pinread(7..0)
+    pinhigh(moduleRD)
+PRI readmultiUSB() : num
+    num:=0
+    bytes:=readUSB()
+    debug(ubin(bytes))
+    repeat bytes
+      num:=num*256+readUSB()
+    debug(udec(num))
+DAT
+name    byte  "string_data",0

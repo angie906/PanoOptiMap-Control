@@ -1,0 +1,61 @@
+' COG PRactice 2
+
+CON
+  _clkfreq = 200_000_000
+  _stack_size = 256 ' Define a reasonable stack size in longs
+
+OBJ
+  ser : "FullDuplexSerial"
+
+PUB main | cogID1, cogID2
+
+  ' Start the main serial object for debugging/output
+  ser.start(31, 30, 0, 115200)
+  ser.str(string("Starting main method...~n"))
+
+  ' Use COGSPIN to start the first 'worker_method' on a new cog.
+  ' We pass a unique stack address (@stack1) and a unique message.
+  cogID1 := COGSPIN(worker_method("I'm Cog 1, reporting for duty!"), @stack1)
+  ser.str(string("Started new cog, ID: "))
+  ser.dec(cogID1)
+  ser.str(string("~n"))
+
+  ' Use COGSPIN to start the second 'worker_method' on another cog.
+  ' We pass a different unique stack address (@stack2) and a different message.
+  cogID2 := COGSPIN(worker_method("This is Cog 2, hello!"), @stack2)
+  ser.str(string("Started new cog, ID: "))
+  ser.dec(cogID2)
+  ser.str(string("~n"))
+
+  ' The main cog is now free to do other things while the new cogs run.
+  ' Let's just wait for a bit.
+  waitct(ct + (5000 * (_clkfreq / 1000))) ' Wait for 5 seconds
+
+  ' After some time, we can stop both cogs and free them up.
+  ser.str(string("~n"))
+  ser.str(string("Stopping cog ID: "))
+  ser.dec(cogID1)
+  ser.str(string("~n"))
+  COGSTOP(cogID1)
+
+  ser.str(string("Stopping cog ID: "))
+  ser.dec(cogID2)
+  ser.str(string("~n"))
+  COGSTOP(cogID2)
+
+  ser.str(string("All cogs stopped.~n"))
+
+
+PUB worker_method(message)
+
+  ' The worker cog will now perform its task in a loop
+  repeat
+    ser.str(message)
+    ser.str(string("~n"))
+    ' Wait for 1 second before printing again
+    waitct(ct + (_clkfreq))
+
+DAT
+  stack1 long _stack_size
+  stack2 long _stack_size
+  stack3 long _stack_size

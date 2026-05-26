@@ -1,0 +1,15 @@
+import sys
+from PyQt6.QtWidgets import QApplication, QLineEdit
+
+app = QApplication(sys.argv)   # must come first
+
+input_field2_f = QLineEdit()
+input_field2_f.setText("1.8")
+
+try:
+    raw = input_field2_f.text().strip()
+    val_sec = float(raw) if raw else 0.0
+    val = int(round(val_sec * 1_000_000))  # seconds -> microseconds
+    print(val)
+except Exception as e:
+    print(f"Set Exposure Error: {e}")

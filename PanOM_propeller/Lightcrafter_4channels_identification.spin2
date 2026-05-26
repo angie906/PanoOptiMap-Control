@@ -1,0 +1,128 @@
+CON
+  _clkfreq = 160_000_000
+  LED_ENABLE_1 = 60
+  LED_ENABLE_2=61
+  pin3=32  'pin8-11 for Switching Channels
+  pin4=33
+  pin5=34
+  'pin6=11
+  pin3_3=35
+  pin7=36
+  pin8=37
+  pin9=38
+  'PIN 3.3V
+
+VAR
+  byte bytes
+  long input, i, cnt  'i for switching
+PUB main()
+  ' Set the trigger and LED enable as outputs
+  pinlow(LED_ENABLE_1)
+  pinlow(LED_ENABLE_2)
+  wrpin(7..0, P_LOW_FAST)
+'  wrpin(13, P_LOW_100UA)
+
+  ' ENA and ENB, 3.3 to 3.3V
+
+  ' Switcher initialize
+  pinlow(pin3)
+  pinlow(pin4)
+  pinlow(pin5)
+  pinlow(pin8)
+  pinlow(pin9)
+  pinhigh(29)
+  pinfloat(28)
+  'pinclear(15..8)
+  cnt:=1
+
+
+  repeat
+    pinhigh(pin3_3)
+    pinlow(pin7)
+    'pinhigh(27)                 'TXE
+    'waitus(10)
+    if pinread(28) == 0
+        'waitms(100)
+        input:=readmultiUSB()
+         'waitus(10)
+        if input==1
+          Switch_ch(1,cnt)
+          'cnt:=cnt+1
+        elseif input==2
+          Switch_ch(2,cnt)
+          'cnt:=cnt+1
+        elseif input==3
+          Switch_ch(3,cnt)
+          'cnt:=cnt+1
+        elseif input==4
+          Switch_ch(4,cnt)
+         ' cnt:=cnt+1
+
+debug(udec(input))
+
+
+PRI Switch_ch(j,flag) : None
+  pinlow(pin3)
+  pinlow(pin4)
+  pinlow(pin5)
+  pinlow(pin8)
+  pinlow(pin9)
+  waitms(500)
+
+  if j==1
+    pinlow(pin3)
+    pinlow(pin4)
+    pinlow(pin5)
+    pinhigh(pin8)
+    pinhigh(pin9)
+    'pinwrite(7..0,flag)
+  elseif j==2
+    pinhigh(pin3)
+    pinhigh(pin4)
+    pinhigh(pin5)
+    pinlow(pin8)
+    pinlow(pin9)
+     'pinwrite(7..0,flag)
+  elseif j==3
+    pinhigh(pin3)
+    pinlow(pin4)
+    pinhigh(pin5)
+    pinlow(pin8)
+    pinlow(pin9)
+    ' pinwrite(7..0,flag)
+  elseif j==4
+    pinlow(pin3)
+    pinlow(pin4)
+    pinlow(pin5)
+    pinlow(pin8)
+    pinhigh(pin9)
+    ' pinwrite(7..0,flag)
+
+PRI start() : None
+  pinhigh(LED_ENABLE_1)
+  pinhigh(LED_ENABLE_2)
+  'repeat until (pinread(16)==0)
+PRI cancel() : None
+  pinlow(LED_ENABLE_1)
+  pinlow(LED_ENABLE_2)
+  'repeat until (pinread(16)==0)
+PRI readUSB() : datout
+    datout:= %00000000
+    repeat until (pinread(28) == 0)
+    waitus(2)
+    pinlow(29)
+    datout := pinread(7..0)' ^ %00110000 ' : original
+    'datout := pinr(15..8) | %00000000
+    pinhigh(29)
+    debug(ubin(datout))
+    'pinclear(15..8)
+PRI readmultiUSB() : num
+    num:=0
+    bytes:=readUSB()
+    debug(udec(bytes))
+    debug(ubin(bytes))
+    repeat bytes
+      num:=num*256+readUSB()
+    debug(udec(num))
+    ' ubin(value) : output auto-size unsigned binary value
+    ' udec(value) : output unsigned decimal value

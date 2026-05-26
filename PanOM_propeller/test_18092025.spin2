@@ -1,0 +1,26 @@
+{Object_Title_and_Purpose}
+
+
+CON
+  _clkfreq = 160_000_000                                                  'Standard clock frequency = 160 MHz
+
+  CONSTANT_NAME = 0
+
+
+VAR
+  long  symbol
+
+
+OBJ
+
+
+
+PUB public_method_name()
+
+debug("string")
+
+PRI private_method_name()
+
+
+DAT
+name    byte  "string_data",0

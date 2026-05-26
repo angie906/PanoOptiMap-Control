@@ -1,0 +1,81 @@
+{Spin2_v47}
+'Receiving Values from Python
+
+
+CON
+  _clkfreq = 160_000_000
+  'DOWNLOAD_BAUD = 9600 'needed?
+   cam_trig_pin=41
+
+VAR
+    byte datin, bytes
+    long k, frequency, exposure, frames, interrupt, num_interrupt, flag, loop_flag, period
+    'byte bytes[1]
+PUB start()
+  pinhigh(17)
+  'pinclear(output_pin)
+  'pinstart(output_pin , p_pulse |p_oe,7,0) 'pinstart(output_pin,p_dac_dither_pwm | p_dac_124r_3v | p_oe,7,0) 'last 2 parameters : bit#-1, start         'pin configuration to digital- how?
+  pinlow(cam_trig_pin)
+  'pinstart(output_pin, P_NCO_DUTY | P_OE,7,0)
+
+ 'loop_flag:=1
+
+  repeat 'while (loop_flag==1)
+    repeat k from 0 to 3
+        if k==0
+          period:=readmultiUSB()
+          debug(udec(period))
+        elseif k==1
+          exposure:=readmultiUSB()
+          debug(udec(exposure))
+        elseif k==2
+          frames:=readmultiUSB()
+          debug(udec(frames))
+    waitms(500)
+    flag := 0
+    repeat k from 0 to frames-1 'due to 1 more signals showing
+      if pinread(16) == 0        ' ' interrupt/cancel sent
+          interrupt:=readmultiUSB()
+          debug(udec(interrupt))
+          if interrupt ==1
+            cancel_func()
+          elseif interrupt ==2
+            interrupt_func()
+      elseif flag==0
+        pinhigh(cam_trig_pin) 'wypin(cam_trig_pin,110<<8)
+        waitus(exposure)
+        pinlow(cam_trig_pin)
+        waitus(period-exposure)     ' period : one cycle, exposure : exposing time only
+    'if pinread(cam_trig_pin)==0
+      'pinwrite(7..0, 11)
+
+  'pinclear(cam_trig_pin)
+
+PRI cancel_func() : None
+  pinlow(cam_trig_pin)
+  flag:=1
+PRI interrupt_func() : None
+  pinlow(cam_trig_pin)
+  flag:=0
+  repeat until (pinread(16)==0)
+  pinhigh(cam_trig_pin)
+  waitus(exposure)
+  pinlow(cam_trig_pin)
+  waitus(period-exposure)
+PRI power(base, exp) : result     ' function for exponentiation
+   result := 1
+   repeat exp
+       result *= base
+PRI readUSB() : datout
+    repeat until (pinread(16) == 0)
+    pinlow(17)
+    datout := pinread(7..0)
+    'debug(ubin(datout))   'serialin = read P8-P15
+    pinhigh(17)
+PRI readmultiUSB() : num
+    num:=0
+    bytes:=readUSB()
+    'debug(ubin(bytes))
+    repeat bytes
+      num:=num*256+readUSB()
+    'debug(udec(num))

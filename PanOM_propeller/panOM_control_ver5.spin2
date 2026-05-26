@@ -1,0 +1,696 @@
+' With COG Implementation
+
+{todo}
+' define sequence somewhere else and put it in the loop in runexperiment
+
+{Object_Title_and_Purpose}
+'' Panoramic Optical Mapping System Control Entire Module
+'' Created : 13.06.2025
+
+{Personal Note}
+' byte : 8 bits
+' cam_trigger - 1 , elec trig 2
+' open/close -> trig to all cameras but will only work with opened cameras
+' interrupt func - Sharing variables?
+
+CON
+  _clkfreq = 160_000_000
+  _cycle_per_ms=160_000
+  _stack_size = 256 'for StkAddr
+
+  led_enable1=60
+  led_enable2=49 '46 '42
+  led_enable3=22 '46
+  led_enable4=8
+
+  pin3=42'32
+  pin4=43'33
+  pin5=44'34
+  pin6=45'35
+  pin7=46'36
+  pin8=47'37
+  pin9=48'38
+
+  cam_trig1= 68
+  cam_trig2= 69
+  cam_trig3= 70
+  cam_trig4= 71
+  cam_trig5= 72
+  cam_trig6= 73
+  cam_trig7= 74
+  cam_trig8= 75
+
+  cam_trig= 20 '20 '48
+
+  stim_trig= 12 '54
+
+  moduleRXF= 28 '20
+  moduleRD= 29 ' 21
+  moduleTXE = 22
+  moduleWR = 23
+VAR
+  long ProtocolDelay, ProtocolDuration, ProtocolPeriod, ProtocolFreq, ProtocolBeats, IfContinuous, S2, S1S2, idx
+  long APDDelay, APDBeats, APDPeriod, MinFreq, MaxFreq, Steps
+  long flag, Delay, APDFreq, Beats, Start, Stop
+  byte bytes
+  long InputData[100]
+  byte RGBValues
+  long NumCam, CamFreq, Exposure, NumFrame, Duration, WaitTime
+  long data
+  long Interrupt
+  long PulseCount
+  byte lenSeq ' length of Experiment Sequence    \
+  long stop_flag, stop_flag_DMD, stop_flag_seq ' This volatile flag is shared between cogs for stopping
+  long task_cog_id ' ID of the running cog
+  long pacing_cog_id ' ID of the pacing cog
+  long apd_cog_id
+  long cog, bct ' bct : beat count
+  long cogflag, camflag, stimflag, stimflag2, ledflag, delayflag
+  long seq1, seq2, seq3, seq4, seq5, seq6, seq7
+  long waitseq1, waitseq2, waitseq3, waitseq4, waitseq5, waitseq6, waitseq7, wait_us
+  long dmd_cog_id, cam_cog_id
+  long prot_init_cog_id
+VAR
+  long stack1[_stack_size]  ' For general tasks
+  long stack2[_stack_size]  ' For camera control
+  long stack3[_stack_size]  ' For protocols
+  long stack4[_stack_size]  ' For APD restitution
+  long stack5[_stack_size]   ' start DMD
+  long stack6[_stack_size]   ' Stop DMD
+  long stack7[_stack_size]   ' stop Experiment
+  long stack8[_stack_size]   ' pacing(Protocol)
+PUB main()
+  ''' Variables Initialization
+  NumCam := 8
+
+  cogflag:= 0
+  camflag:= 0
+  stimflag := 0
+  stimflag2 := 0
+  ledflag:= 0
+  stop_flag_seq:=0
+  delayflag := 1
+
+
+  flag:=0
+  task_cog_id := -1
+  dmd_cog_id := 0
+
+  'pinhigh(stim_trig)
+  pacing_cog_id := cog := cogspin(1, runProtocol(), @stack8)
+  apd_cog_id := cogspin(2, runAPDRestitution(), @stack4)
+
+  ''' Pin Ini tialization
+  pinhigh(17) 'pin for readUSB
+
+  ' LEDEnable
+  pinlow(led_enable1)
+  pinlow(led_enable2)
+  pinlow(led_enable3)
+  pinlow(led_enable4)
+  ' S to P Module Initialization
+  wrpin(7..0, P_LOW_FAST)
+
+  ' USBSwitcher
+  pinlow(pin3)
+  pinlow(pin4)
+  pinlow(pin5)
+  pinlow(pin8)
+  pinlow(pin9)
+
+  ' Initialize Stim_trig to high
+  'pinhigh(stim_trig)
+
+
+  ' CAM
+  pinlow(cam_trig)
+
+  ' S to P Module -> Adjust later
+  pinfloat(moduleRXF)
+  pinhigh(moduleRD)
+  pinlow(moduleTXE)
+  pinhigh(moduleWR)
+
+  stop_flag:=0
+
+  'pinclear(7..0)
+
+  pinlow(50)
+  pinlow(pin7)
+
+
+
+  repeat
+    pinhigh(pin6)
+    pinlow(pin7)
+    'debug.0("Test")
+
+    if stimflag == 0
+      'pinhigh(stim_trig)
+
+    if pinread(moduleRXF)==0
+      data := readmultiUSB()
+      debug(udec(data))
+      ' If a cog is currently running, check for a stop command
+      if not task_cog_id == -1
+        'if data==99 ' STOP Button
+        'pinhigh(stim_trig)
+        debug("Stop command received. Stopping cog")
+        'stop_flag := 1
+        'cogstop(task_cog_id)
+        task_cog_id := -1
+
+      ' If no cog is running, process a start command
+      if task_cog_id == -1
+        if data==1
+          SwitchDMD(1)
+        elseif data==2
+          SwitchDMD(2)
+        elseif data==3
+          SwitchDMD(3)
+        elseif data==4
+          SwitchDMD(4)
+        elseif data==5 ' START button
+          startDMD()
+        elseif data==6
+          cancelDMD()
+        elseif data==20
+          Protocol()
+        elseif data==21
+          APDRestitution()
+        elseif data==7 ' Start - Protocol
+          'pinfloat(stim_trig)
+          'pinhigh(stim_trig)
+          waitms(ProtocolDelay)
+          'pinhigh(stim_trig)
+          'pinfloat(stim_trig)
+
+          stimflag:=1
+          'cog := cogspin(1, worker_cog_task(7), @stack8)   'cog:=task_cog_id := cogspin(1, runProtocol(), @stack3)
+          'CogNum Correct?
+          'repeat while stimflag==1  ' needed or not?
+        elseif data==8 ' Start - APDRestitution
+          'pinhigh(stim_trig)
+          waitms(APDDelay)
+          'pinhigh(stim_trig)
+          'pinfloat(stim_trig)
+          stimflag2:=1
+          'cog := cogspin(2, worker_cog_task(8), @stack4)
+          'repeat while stimflag2==1
+        elseif data==9 ' Set Camera
+          SetCamera()
+        elseif data==10
+          stop_flag := 10
+          stimflag := 0
+          stimflag2 := 0
+        '  task_cog_id := cogspin(0, worker_cog_task(7), @stack3)
+        elseif data==100 ' Start - Experiment
+          'experiment() ' This should read variables, not run the experiment
+          debug("Experiment Started")
+          if pinread(moduleRXF)==0
+            InputData[15] := readmultiUSB()
+          lenSeq := InputData[15]
+          debug("sequence length")
+          debug(udec(lenSeq))
+          idx := 0
+          repeat idx from 0 to lenSeq
+            if stop_flag == 10
+              debug("stop_flag turned on")
+              return
+            if pinread(moduleRXF)==0
+              InputData[idx+16]:=readmultiUSB()
+              debug(udec(InputData[idx+16]))
+
+          debug("all experiment parameters sent")
+          'pinfloat(stim_trig)
+          pinfloat(cam_trig)
+          'stimflag:=1
+          'stimflag2:=1
+          'camflag:=1
+          task_cog_id := cogspin(3, runExperiment(), @stack1)
+
+PRI worker_cog_task(task_id)
+  case task_id
+
+    7  : runProtocol()
+    8  : runAPDRestitution()
+    100 : runExperiment()
+    99 : CamShoot()
+    '101 : startDMD()
+    '102 : cancelDMD()
+    ' Add other task IDs as needed
+  stop_flag := 0  ' Reset the flag for the new task
+  debug("Task finished. Cog stopping.")
+  'debug(udec(cog))
+  'cogstop(cog)
+  'debug(udec(stop_flag))
+  return
+
+PRI testExperiment() | current_step,k,l
+
+  ' Initialise cogs
+  stop_flag_DMD := 11
+  dmd_cog_id := cogspin(5, runDMDStartAsync(), @stack5)
+
+
+  repeat current_step from 0 to lenSeq step 2
+    debug(udec(current_step),dly(250))
+    k:=16+current_step
+    l:=17+current_step
+    debug(udec(k))
+
+'PRI runUSBMonitor() | usb_data
+'' CRITICAL FIX 2: Continuous monitoring of USB input
+'repeat
+'  if pinread(moduleRXF) == 0 ' Check if data is available
+'usb_data := readmultiUSB()
+' if usb_data == STOP_COMMAND ' Check for the stop command (assumed 10)
+'stop_flag_seq := STOP_COMMAND ' Set global flag
+'waitms(1) ' Wait a short period to prevent blocking the hub
+' return
+PRI runExperiment() | current_step,k,l,len
+
+  ' Initialise cogs
+  stop_flag_DMD := 11
+  dmd_cog_id := cogspin(5, runDMDStartAsync(), @stack5)
+  cam_cog_id := cogspin(4, CamShoot(),@stack2)
+  debug("sequence length")
+  debug(udec(lenSeq))
+
+  'pinhigh(stim_trig)
+
+  repeat current_step from 0 to lenSeq step 2
+    k:=16+current_step
+    l:=17+current_step
+
+    if stop_flag==10
+      StopExp()
+      return
+
+    debug(udec(stimflag))
+    debug(udec(current_step))
+
+    'if stimflag == 0 or stimflag2 == 0
+      'pinhigh(stim_trig)
+
+    'if pinread(moduleRXF) == 0
+    '  'stop_flag:=readmultiUSB()
+    '  'if stop_flag==10
+    '    StopStim()
+    '    return
+
+    'debug("entered experiment selection")
+    if InputData[k]==1  ' Delay
+      repeat until delayflag ==1
+      debug("Delay")
+
+          stimflag2 := 0
+      if stop_flag == 10
+        'stop_flag:=readmultiUSB()
+        'if stop_flag==10
+        StopExp()
+        return
+      delayflag:=0
+      waitms(InputData[l]*1000)
+      delayflag:=1
+    elseif data==10 and delayflag==1
+          stop_flag := 10
+          stimflag := 0
+          stimflag2 := 0
+    elseif InputData[k]==2   'StartCamera
+      repeat until delayflag ==1
+      delayflag:=0
+      waitms(InputData[l]*1000)
+      debug("starting Camera")
+      camflag:=1
+      delayflag:=1
+      'CamShoot()
+      'cog := cogspin(4, CamShoot(),@stack2)  'CamShoot()
+      'repeat while camflag==1
+    elseif InputData[k]==3  'StartDMD
+      repeat until delayflag ==1
+      delayflag:=0
+      debug("Starting DMD")
+      stop_flag_DMD := 1
+      'startDMD() 'cog := cogspin(5, worker_cog_task(101), @stack5)             'startDMD()
+    elseif InputData[k]==4
+      repeat until delayflag == 1
+      repeat until camflag == 0
+      repeat until stimflag == 0
+      repeat until stimflag2 == 0
+      delayflag:=0
+      stop_flag_DMD := 11    ' StopDMD
+      debug("Stopping DMD")
+      'cancelDMD()      'dmd_cog_id := cogspin(5, cancelDMD(), @stack6)
+      'waitms(100)
+      'cogstop(5)
+      'debug("cog 5 stopped")
+    elseif InputData[k]==5 'Start Protocol
+      repeat until delayflag ==1
+      delayflag:=0
+      debug("Starting Protocol")
+      'if pinread(moduleRXF) == 0
+        'stop_flag:=readmultiUSB()
+      'if stop_flag==10
+        'return
+      'pinhigh(stim_trig)
+      debug(udec(InputData[l]))
+      waitms(InputData[l]*1000)
+      'pinfloat(stim_trig)
+      'pinhigh(stim_trig)
+      'stimflag:=1
+      waitms(ProtocolDelay)
+      'pinhigh(stim_trig)
+      'pinfloat(stim_trig)
+      stimflag:=1
+      'prot_init_cog_id := cogspin(2, ProtocolInit(), @stack8)
+      'cog:= cogspin(1, runProtocol(), @stack3) 'if cog==0 works but pinlow at the end
+      'repeat while stimflag==1
+    elseif InputData[k]==6 ' Start APD Restitution
+      repeat until delayflag ==1
+      delayflag:=0
+      debug("Starting APD Restitution")
+        'if stop_flag==10
+          'return
+      'pinhigh(stim_trig)
+      waitms(InputData[l]*1000)
+      'runAPDRestitution()
+      'pinfloat(stim_trig)
+      'pinhigh(stim_trig)
+      waitms(APDDelay)
+      'pinhigh(stim_trig)
+      pinfloat(stim_trig)
+      stimflag2:=1
+      'cog := cogspin(6, runAPDRestitution(), @stack9)   ' cog : 3 before / worker_cog_task(8)
+      'repeat while stimflag2==1
+    elseif InputData[k]==7  ' Stop Stimulation
+      repeat until delayflag ==1
+      delayflag:=0
+      debug("Stopping Stimulation")
+      cog :=cogspin(7, StopExp(), @stack7)
+      delayflag:=1
+
+
+
+    'current_step++
+
+    'repeat until camflag == 0  or stimflag == 0 or stimflag2 == 0
+  'debug(udec(current_step))
+
+    'debug(sdec(lenSeq))   ' changes to 0
+    'debug(udec(cogflag))
+  debug(udec(cogflag))
+
+  'repeat until cogflag == 0
+      'debug(udec(cogflag))
+  stop_flag:=11
+  debug(udec(stop_flag))
+  debug("Finished experiment")
+  'cogstop(5)
+  cogstop(3)
+PRI PatternSequence() : None
+  return
+PRI StopExp() : None
+    debug("Stop the Experiment TTT")
+    pinhigh(stim_trig)
+    stop_flag_DMD := 11
+    pinlow(cam_trig)
+    stop_flag := 10
+    return
+PRI SetCamera() : i
+  repeat i from 0 to 2  'repeat i from 0 to 4
+    if pinread(moduleRXF)==0
+      InputData[i+12]:=readmultiUSB()
+  CamFreq:=InputData[12]
+  debug(udec(CamFreq))
+  Exposure:=InputData[13]
+  debug(udec(Exposure))
+  Exposure:=Exposure
+  NumFrame:=InputData[14]
+  debug(udec(NumFrame))
+  Duration:=1_000_000/CamFreq
+  WaitTime:=Duration-Exposure
+  debug(udec(Duration))
+  debug(udec(WaitTime))
+  debug("done setting cameras")
+  return
+PRI CamShoot() : f
+  repeat
+      if not camflag==1
+        pinlow(cam_trig)
+      elseif camflag == 1
+        repeat until NumFrame==0 or stop_flag==10
+          'if pinread(moduleRXF) == 0
+              'stop_flag:=readmultiUSB()
+              'if stop_flag==10
+               ' debug("stop_flag triggered")
+                'camflag := 0
+                'return
+          'if stop_flag == 10
+           ' pinlow(cam_trig)
+            'return
+          pinhigh(cam_trig)
+          'pinhigh(50)
+          waitus(Exposure)
+          pinlow(cam_trig) ' This is the correct wait for a precise period between frames
+          'pinlow(50)
+          waitus(WaitTime)
+          NumFrame:=NumFrame-1
+          debug(udec(NumFrame))
+        NumFrame :=InputData[14]
+        camflag:=0
+    'delayflag:=1
+  return
+PRI runProtocol()
+  repeat
+    pinfloat(stim_trig)
+    if stimflag == 0 and stimflag2 == 0
+        pinhigh(stim_trig)
+
+    elseif stimflag == 1 and stimflag2 == 0
+      debug("Protocol starting")
+
+      ProtocolPeriod:=1_000_000/ProtocolFreq 'us unit
+      debug(udec(ProtocolPeriod))
+      wait_us:=ProtocolPeriod-ProtocolDuration
+      debug(udec(wait_us))
+
+      if IfContinuous==1
+        debug("Protocol starting2")
+        repeat while stimflag == 1
+          pinlow(stim_trig)
+          waitus(ProtocolDuration)
+          pinhigh(stim_trig)
+          waitus(wait_us)
+          'if pinread(moduleRXF) == 0
+            'stop_flag:=readmultiUSB()
+            'if stop_flag==10
+          '    stimflag:=0
+          '    debug("stop_flag triggered")
+          '    return
+        debug("Protocol starting3")
+      else
+        'if pinread(moduleRXF)==0
+          'stop_flag:=readmultiUSB()
+          'cogstop(task_cog_id)
+        debug("Protocol starting4")
+        debug(udec(stim_trig))
+        'debug(udec(ProtocolDuration))
+        repeat until ProtocolBeats==0  or stimflag == 0
+          'if pinread(moduleRXF) == 0
+           ' stop_flag:=readmultiUSB()
+          'if stop_flag==10
+          '   ' debug("stop_flag triggered")
+          '    stimflag:=0
+          '    return
+          pinlow(stim_trig)
+          waitus(ProtocolDuration)
+          debug(udec(ProtocolDuration))
+          debug(udec(ProtocolBeats))
+          if not ProtocolBeats==1
+            pinhigh(stim_trig)
+            waitus(wait_us)
+          ProtocolBeats:=ProtocolBeats-1
+        if S2==1
+          pinhigh(stim_trig)
+          waitus(S1S2)
+          debug("S1S2 Interval done")
+          pinlow(stim_trig)
+          waitus(ProtocolDuration)
+          'pinhigh(stim_trig)
+          'waitms(ProtocolPeriod-ProtocolDuration)
+          debug("S2 stimulation done")
+          'pinlow(stim_trig)
+        'pinlow(stim_trig)
+      ProtocolBeats := InputData[3]
+      'debug(udec(ProtocolBeats))  '
+      debug("Protocol completed")
+      'pinhigh(stim_trig)
+      stimflag:=0
+    stop_flag:=0
+    delayflag:=1
+  'cogstop(1)
+  return
+PRI Protocol() | i
+  repeat i from 0 to 6
+    if pinread(moduleRXF)==0
+      InputData[i]:=readmultiUSB()
+
+  ProtocolDelay := InputData[0]
+  debug(udec(ProtocolDelay))
+  ProtocolFreq := InputData[1]
+  debug(udec(ProtocolFreq))
+  ProtocolDuration := InputData[2]*1000
+  debug(udec(ProtocolDuration))
+  ProtocolBeats := InputData[3]
+  debug(udec(ProtocolBeats))
+  IfContinuous := InputData[5]
+  debug(udec(IfContinuous))
+  S2 := InputData[6]
+  debug(udec(S2))
+  S1S2 := InputData[4]*1000
+  debug(udec(S1S2))
+  debug("Protocol parameters sent")
+  return
+PRI runAPDRestitution() | i, apdp, apdp0             ' stop_flag
+  repeat
+    pinfloat(stim_trig)
+    if stimflag == 0 and stimflag2 == 0
+      pinhigh(stim_trig)
+    '    pinhigh(stim_trig)
+    'pinhigh(stim_trig)
+    'waitms(APDDelay)
+    'debug(udec(apdp))
+    if stimflag2 == 1 and stimflag == 0
+      APDFreq := MinFreq
+      debug(udec(APDFreq))
+      apdp := 1_000_000/APDFreq
+      'apdp0 := apdp-ProtocolDuration
+      debug(udec(apdp))
+      debug("APD Restitution starts running")
+
+      repeat until APDFreq==MaxFreq+Steps or stimflag2 == 0
+        apdp := 1_000_000/APDFreq
+        apdp0 := apdp-ProtocolDuration
+        debug(udec(apdp))
+        debug(udec(apdp0))
+        repeat until APDBeats==0 or stimflag2 == 0
+          'if stop_flag == 10
+            'stop_flag:=readmultiUSB()
+            'if stop_flag==10
+             ' debug("stop_flag triggered")
+             ' stimflag2:=0
+             ' return
+          pinlow(stim_trig)
+          waitus(ProtocolDuration)  ' APD Duration == ProtocolDuration
+          debug("stimulated for ProtocolDuration")
+          pinhigh(stim_trig)
+          waitus(apdp0)
+          APDBeats:=APDBeats-1
+        APDFreq := APDFreq+Steps
+        APDBeats := InputData[8]
+        debug(udec(APDFreq))
+        debug(udec(APDBeats))
+      APDBeats := InputData[8]
+      debug(udec(ProtocolBeats))
+      debug("APD Restitution completed")
+      stimflag2:=0
+      'stimflag:=0 ' keep it high? necessary?
+    stop_flag:=0
+    delayflag:=1
+  'cogstop(2)
+  return
+PRI APDRestitution() | i
+  repeat i from 0 to 5
+    if pinread(moduleRXF)==0
+      InputData[i+7]:=readmultiUSB()
+
+  APDDelay := InputData[7]
+  debug(udec(APDDelay))
+  APDBeats := InputData[8]
+  debug(udec(APDBeats))
+  MinFreq := InputData[9]
+  debug(udec(MinFreq))
+  MaxFreq := InputData[10]
+  debug(udec(MaxFreq))
+  Steps := InputData[11]
+  debug(udec(Steps))
+  debug("APD Restitution parameters set")
+  return
+PRI SwitchDMD(k) : None
+  pinlow(pin3)
+  pinlow(pin4)
+  pinlow(pin5)
+  pinlow(pin8)
+  pinlow(pin9)
+
+  waitms(1000)
+  debug("DMD Switch working")
+  if k==1
+    pinlow(pin3)
+    pinlow(pin4)
+    pinlow(pin5)
+    pinhigh(pin8)
+    pinhigh(pin9)
+    'debug(" LC 1 connected")
+  elseif k==2
+    pinhigh(pin3)
+    pinhigh(pin4)
+    pinhigh(pin5)
+    pinlow(pin8)
+    pinlow(pin9)
+    'debug(" LC 2 connected")
+  elseif k==3
+    pinhigh(pin3)
+    pinlow(pin4)
+    pinhigh(pin5)
+    pinlow(pin8)
+    pinlow(pin9)
+    'debug(" LC 3 connected")
+  elseif k==4
+    pinlow(pin3)
+    pinlow(pin4)
+    pinlow(pin5)
+    pinlow(pin8)
+    pinhigh(pin9)
+   ' debug(" LC 4 connected")
+PRI startDMD() : None
+  pinhigh(led_enable1)
+  pinhigh(led_enable2)
+  pinhigh(led_enable3)
+  pinhigh(led_enable4)
+
+PRI cancelDMD() : None
+  pinlow(led_enable1)
+  pinlow(led_enable2)
+  pinlow(led_enable3)
+  pinlow(led_enable4)
+  return
+PRI runDMDStartAsync() : None
+  repeat
+    waitms(50)
+     if data==10
+        stop_flag_DMD := 11
+    if stop_flag_DMD == 1
+      startDMD()
+    elseif stop_flag_DMD == 11
+      cancelDMD()
+    stop_flag_DMD := 0
+    delayflag:=1
+PRI cancelCAM() : None
+  pinlow(cam_trig)
+PRI readUSB() : datout
+  datout:= %00000000
+  repeat until (pinread(moduleRXF) == 0)
+  waitus(5)
+  pinlow(moduleRD)
+  datout := pinread(7..0) 'datout := pinread(7..0)
+  pinhigh(moduleRD)
+  'debug(ubin(datout))
+  return
+PRI readmultiUSB() : num
+  num := 0
+  bytes := readUSB()
+  repeat bytes
+    num:=num*256+readUSB()
+  return
